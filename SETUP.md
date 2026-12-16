@@ -74,7 +74,8 @@ Open the URL in Chrome/Edge; an *Install* icon appears in the address bar (optio
    A JSON file downloads. Open it, copy **the whole content**, and save it as a GitHub **secret**
    (Secrets tab, not Variables) named `FIREBASE_SERVICE_ACCOUNT`. Then delete the file from your computer.
 3. Re-run the *Deploy to GitHub Pages* workflow (so the app picks up the VAPID key).
-4. In the app on her phone: **Settings → Daily reminder** → enable, allow notifications, pick a time.
+4. In GitHub **Settings → Secrets and variables → Actions → Variables**, create `REMINDERS_ENABLED` and set it to `true` (you can set it to `false` anytime to pause the hourly GitHub Actions job without removing your secrets).
+5. In the app on her phone: **Settings → Daily reminder** → flip the switch **On**, allow notifications, and pick a time. Each user can toggle reminders **On** or **Off** in Settings, and enable or pause notifications per device.
 
 The *Daily reminders* workflow runs every hour; each user gets at most one notification per day,
 at (or shortly after) their chosen time, and only if cards are waiting. GitHub may delay scheduled

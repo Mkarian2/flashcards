@@ -8,26 +8,69 @@
 
   let status = $state<PushStatus | null>(null);
   let busy = $state(false);
+  let deviceOptOut = $state(typeof localStorage !== 'undefined' && localStorage.getItem('pushDisabled') === '1');
 
   onMount(async () => {
+    if (!('switch' in HTMLInputElement.prototype)) {
+      import('input-switch-polyfill');
+    }
     status = await pushStatus();
     // Keep this device's token fresh (tokens can rotate).
-    if (status === 'granted' && app.settings.reminderEnabled) {
+    if (status === 'granted' && app.settings.reminderEnabled && !deviceOptOut) {
       currentToken().then((t) => t && app.saveFcmToken(t)).catch(() => {});
     }
   });
 
-  async function toggleReminder(on: boolean) {
+  async function toggleReminder(on: boolean, inputEl?: HTMLInputElement) {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    if (!on) return app.updateSettings({ reminderEnabled: false });
+    if (!on) {
+      app.updateSettings({ reminderEnabled: false });
+      return;
+    }
     busy = true;
     try {
       const token = await enablePush();
       status = await pushStatus();
       if (token) {
+        localStorage.removeItem('pushDisabled');
+        deviceOptOut = false;
         app.saveFcmToken(token);
         app.updateSettings({ reminderEnabled: true, timezone });
+      } else if (inputEl) {
+        inputEl.checked = app.settings.reminderEnabled;
       }
+    } catch (e) {
+      if (inputEl) inputEl.checked = app.settings.reminderEnabled;
+      app.notify(app.t('error', { msg: (e as Error).message }), 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function enableOnThisDevice() {
+    busy = true;
+    try {
+      const token = await enablePush();
+      status = await pushStatus();
+      if (token) {
+        localStorage.removeItem('pushDisabled');
+        deviceOptOut = false;
+        app.saveFcmToken(token);
+      }
+    } catch (e) {
+      app.notify(app.t('error', { msg: (e as Error).message }), 'error');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function disableOnThisDevice() {
+    busy = true;
+    try {
+      const token = await currentToken();
+      if (token) app.deleteFcmToken(token);
+      localStorage.setItem('pushDisabled', '1');
+      deviceOptOut = true;
     } catch (e) {
       app.notify(app.t('error', { msg: (e as Error).message }), 'error');
     } finally {
@@ -70,35 +113,59 @@
 </section>
 
 <section class="panel">
-  <h2><Icon name="bell" size={18} /> {app.t('reminders')}</h2>
+  <div class="row rem-head">
+    <h2><Icon name="bell" size={18} /> {app.t('reminders')}</h2>
+    <span class="spacer"></span>
+    {#if status !== 'unconfigured'}
+      <label class="switch-label">
+        <span>{app.settings.reminderEnabled ? app.t('reminderOn') : app.t('reminderOff')}</span>
+        <input
+          type="checkbox"
+          {...({ switch: '' } as Record<string, unknown>)}
+          checked={app.settings.reminderEnabled}
+          disabled={busy || (!app.settings.reminderEnabled && (status === null || status === 'unsupported' || status === 'denied'))}
+          onchange={(e) => toggleReminder(e.currentTarget.checked, e.currentTarget)}
+        />
+      </label>
+    {/if}
+  </div>
   <p class="muted">{app.t('reminderHelp')}</p>
   {#if status === 'unconfigured'}
     <p class="muted">{app.t('notificationsNotConfigured')}</p>
-  {:else if status === 'unsupported'}
-    <p class="muted">{app.t('notificationsUnsupported')}</p>
+  {:else if app.settings.reminderEnabled}
+    <label class="field hour">
+      <span>{app.t('reminderHour')}</span>
+      <select
+        class="input"
+        value={app.settings.reminderHour}
+        onchange={(e) =>
+          app.updateSettings({
+            reminderHour: Number((e.currentTarget as HTMLSelectElement).value),
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          })}
+      >
+        {#each hours as h}<option value={h}>{String(h).padStart(2, '0')}:00</option>{/each}
+      </select>
+    </label>
+    {#if status === 'granted' && !deviceOptOut}
+      <div class="row device-row">
+        <span class="muted small">{app.t('notificationsEnabled')}</span>
+        <button class="btn small" disabled={busy} onclick={disableOnThisDevice}>{app.t('disableNotifications')}</button>
+      </div>
+    {:else if status === 'default' || (status === 'granted' && deviceOptOut)}
+      <div class="row device-row">
+        {#if deviceOptOut}<span class="muted small">{app.t('notificationsDisabledDevice')}</span>{/if}
+        <button class="btn small" disabled={busy} onclick={enableOnThisDevice}>{app.t('enableNotifications')}</button>
+      </div>
+    {:else if status === 'denied'}
+      <p class="warn">{app.t('notificationsBlocked')}</p>
+    {:else if status === 'unsupported'}
+      <p class="muted">{app.t('notificationsUnsupported')}</p>
+    {/if}
   {:else if status === 'denied'}
     <p class="warn">{app.t('notificationsBlocked')}</p>
-  {:else if status}
-    <label class="toggle">
-      <input type="checkbox" checked={app.settings.reminderEnabled && status === 'granted'} disabled={busy} onchange={(e) => toggleReminder((e.currentTarget as HTMLInputElement).checked)} />
-      <span>{app.t('enableNotifications')}</span>
-    </label>
-    {#if app.settings.reminderEnabled}
-      <label class="field hour">
-        <span>{app.t('reminderHour')}</span>
-        <select
-          class="input"
-          value={app.settings.reminderHour}
-          onchange={(e) =>
-            app.updateSettings({
-              reminderHour: Number((e.currentTarget as HTMLSelectElement).value),
-              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-            })}
-        >
-          {#each hours as h}<option value={h}>{String(h).padStart(2, '0')}:00</option>{/each}
-        </select>
-      </label>
-    {/if}
+  {:else if status === 'unsupported'}
+    <p class="muted">{app.t('notificationsUnsupported')}</p>
   {/if}
 </section>
 
@@ -135,17 +202,29 @@
   .field {
     margin-bottom: 0;
   }
-  .toggle {
-    display: flex;
+  .rem-head h2 {
+    margin: 0;
+  }
+  .switch-label {
+    display: inline-flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.5rem;
     min-height: 44px;
     cursor: pointer;
+    font-weight: 500;
   }
-  .toggle input {
-    width: 22px;
-    height: 22px;
+  input[type='checkbox'][switch] {
     accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+  }
+  input[type='checkbox'][switch]:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 4px;
+  }
+  .device-row {
+    margin-top: 0.75rem;
+    justify-content: space-between;
   }
   .hour {
     margin-top: 0.75rem;

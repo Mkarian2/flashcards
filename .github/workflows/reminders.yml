@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   remind:
+    if: ${{ vars.REMINDERS_ENABLED == 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

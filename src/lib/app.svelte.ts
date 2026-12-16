@@ -1,6 +1,7 @@
 import { onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, type User } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDocsFromCache,
   onSnapshot,
@@ -445,13 +446,20 @@ class AppState {
 
   // ---------- push tokens ----------
 
+  private fcmTokenId(token: string) {
+    return token.replace(/[^A-Za-z0-9_-]/g, '').slice(-200) || 'token';
+  }
+
   saveFcmToken(token: string) {
-    const id = token.replace(/[^A-Za-z0-9_-]/g, '').slice(-200) || 'token';
-    setDoc(doc(this.col('fcmTokens'), id), {
+    setDoc(doc(this.col('fcmTokens'), this.fcmTokenId(token)), {
       token,
       userAgent: navigator.userAgent.slice(0, 512),
       createdAt: serverTimestamp(),
     }).catch(this.fail);
+  }
+
+  deleteFcmToken(token: string) {
+    deleteDoc(doc(this.col('fcmTokens'), this.fcmTokenId(token))).catch(this.fail);
   }
 }
 
