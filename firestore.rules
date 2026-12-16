@@ -1,0 +1,238 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (see docs/data-model.md)
+// ===============================================================
+//
+// All user data lives under users/{uid}. Only the signed-in owner
+// (request.auth.uid == uid) may access their own subtree.
+//
+// Document: users/{uid}  (settings)
+//   - language: string (required, 'fr' | 'en')
+//   - newCardsPerDay: int (required, 0..1000)
+//   - reminderEnabled: bool (required)
+//   - reminderHour: int (required, 0..23)
+//   - timezone: string (required, 1..64 chars, IANA tz)
+//   - updatedAt: timestamp (required, == request.time)
+//   - lastReminderDay: string (ADMIN-ONLY; clients may never create,
+//     modify or remove it. On update it must be left untouched.)
+//   Delete: denied.
+//
+// Collection: users/{uid}/collections/{collectionId}
+//   - name: string (0..200 chars; must be 1..200 unless deleted == true)
+//   - parentId: string (1..128) | null (must not equal own id)
+//   - order: number
+//   - ttsLang: string (<= 20) | null
+//   - deleted: bool (tombstone)
+//   - createdAt: number (client ms epoch, >= 0, immutable)
+//   - updatedAt: timestamp (== request.time)
+//   Hard delete: allowed.
+//
+// Collection: users/{uid}/cards/{cardId}
+//   - collectionId: string (1..128)
+//   - type: string ('basic' | 'reversible' | 'typed')
+//   - front: string (<= 100000), back: string (<= 100000)
+//   - srs: map { forward: map, reverse?: map } (each <= 32 keys;
+//     nested FSRS values intentionally not deep-validated)
+//   - due: number (ms epoch, tombstones use 9e15)
+//   - deleted: bool
+//   - createdAt: number (client ms epoch, >= 0, immutable)
+//   - updatedAt: timestamp (== request.time)
+//   Hard delete: allowed.
+//
+// Collection: users/{uid}/reviews/{reviewId}  (append-only log)
+//   - cardId: string (1..128), collectionId: string (1..128)
+//   - direction: 'forward' | 'reverse'
+//   - rating: int 1..4, state: int 0..3
+//   - reviewedAt: number (client ms epoch, >= 0)
+//   - day: string 'YYYY-MM-DD' (exactly 10 chars)
+//   - updatedAt: timestamp (== request.time)
+//   Create / read / delete allowed; update DENIED.
+//
+// Collection: users/{uid}/fcmTokens/{tokenId}
+//   - token: string (1..4096)
+//   - userAgent: string (<= 512)
+//   - createdAt: timestamp (== request.time on every write)
+//   Create / update / read / delete allowed.
+//
+// Everything else is denied.
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isStr(v, minLen, maxLen) {
+      return v is string && v.size() >= minLen && v.size() <= maxLen;
+    }
+
+    function isNullableStr(v, minLen, maxLen) {
+      return v == null || isStr(v, minLen, maxLen);
+    }
+
+    function isIntInRange(v, lo, hi) {
+      return v is int && v >= lo && v <= hi;
+    }
+
+    function isServerTime(v) {
+      return v is timestamp && v == request.time;
+    }
+
+    // Field(s) not changed by this update (works for present/absent keys).
+    function unchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (used in BOTH create and update)
+    // ===============================================================
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['language', 'newCardsPerDay', 'reminderEnabled',
+                                 'reminderHour', 'timezone', 'updatedAt'])
+          && data.keys().hasOnly(['language', 'newCardsPerDay', 'reminderEnabled',
+                                  'reminderHour', 'timezone', 'updatedAt',
+                                  'lastReminderDay'])
+          && data.language in ['fr', 'en']
+          && isIntInRange(data.newCardsPerDay, 0, 1000)
+          && data.reminderEnabled is bool
+          && isIntInRange(data.reminderHour, 0, 23)
+          && isStr(data.timezone, 1, 64)
+          && isServerTime(data.updatedAt);
+    }
+
+    function isValidCollection(data, collectionId) {
+      return data.keys().hasAll(['name', 'parentId', 'order', 'ttsLang',
+                                 'deleted', 'createdAt', 'updatedAt'])
+          && data.keys().hasOnly(['name', 'parentId', 'order', 'ttsLang',
+                                  'deleted', 'createdAt', 'updatedAt'])
+          && data.deleted is bool
+          && isStr(data.name, data.deleted ? 0 : 1, 200)
+          && isNullableStr(data.parentId, 1, 128)
+          && data.parentId != collectionId
+          && data.order is number
+          && isNullableStr(data.ttsLang, 0, 20)
+          && data.createdAt is number && data.createdAt >= 0
+          && isServerTime(data.updatedAt);
+    }
+
+    function isValidFsrsState(s) {
+      return s is map && s.size() <= 32;
+    }
+
+    function isValidSrs(srs) {
+      return srs is map
+          && srs.keys().hasAll(['forward'])
+          && srs.keys().hasOnly(['forward', 'reverse'])
+          && isValidFsrsState(srs.forward)
+          && (!('reverse' in srs) || isValidFsrsState(srs.reverse));
+    }
+
+    function isValidCard(data) {
+      return data.keys().hasAll(['collectionId', 'type', 'front', 'back', 'srs',
+                                 'due', 'deleted', 'createdAt', 'updatedAt'])
+          && data.keys().hasOnly(['collectionId', 'type', 'front', 'back', 'srs',
+                                  'due', 'deleted', 'createdAt', 'updatedAt'])
+          && isStr(data.collectionId, 1, 128)
+          && data.type in ['basic', 'reversible', 'typed']
+          && isStr(data.front, 0, 100000)
+          && isStr(data.back, 0, 100000)
+          && isValidSrs(data.srs)
+          && data.due is number
+          && data.deleted is bool
+          && data.createdAt is number && data.createdAt >= 0
+          && isServerTime(data.updatedAt);
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['cardId', 'collectionId', 'direction', 'rating',
+                                 'state', 'reviewedAt', 'day', 'updatedAt'])
+          && data.keys().hasOnly(['cardId', 'collectionId', 'direction', 'rating',
+                                  'state', 'reviewedAt', 'day', 'updatedAt'])
+          && isStr(data.cardId, 1, 128)
+          && isStr(data.collectionId, 1, 128)
+          && data.direction in ['forward', 'reverse']
+          && isIntInRange(data.rating, 1, 4)
+          && isIntInRange(data.state, 0, 3)
+          && data.reviewedAt is number && data.reviewedAt >= 0
+          && data.day is string && data.day.size() == 10
+          && data.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && isServerTime(data.updatedAt);
+    }
+
+    function isValidFcmToken(data) {
+      return data.keys().hasAll(['token', 'userAgent', 'createdAt'])
+          && data.keys().hasOnly(['token', 'userAgent', 'createdAt'])
+          && isStr(data.token, 1, 4096)
+          && isStr(data.userAgent, 0, 512)
+          && isServerTime(data.createdAt);
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+
+      // lastReminderDay can never be supplied by a client.
+      allow create: if isOwner(uid)
+                    && isValidSettings(request.resource.data)
+                    && !('lastReminderDay' in request.resource.data);
+
+      // The merged result must be valid and lastReminderDay untouched
+      // (not added, modified or removed). Use updateDoc or
+      // setDoc(..., { merge: true }) for settings.
+      allow update: if isOwner(uid)
+                    && isValidSettings(request.resource.data)
+                    && unchanged(['lastReminderDay']);
+
+      allow delete: if false;
+
+      match /collections/{collectionId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid)
+                      && isValidCollection(request.resource.data, collectionId);
+        allow update: if isOwner(uid)
+                      && isValidCollection(request.resource.data, collectionId)
+                      && unchanged(['createdAt']);
+        allow delete: if isOwner(uid);
+      }
+
+      match /cards/{cardId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidCard(request.resource.data);
+        allow update: if isOwner(uid)
+                      && isValidCard(request.resource.data)
+                      && unchanged(['createdAt']);
+        allow delete: if isOwner(uid);
+      }
+
+      match /reviews/{reviewId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidReview(request.resource.data);
+        allow update: if false; // append-only log
+        allow delete: if isOwner(uid);
+      }
+
+      match /fcmTokens/{tokenId} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid) && isValidFcmToken(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // Default deny: no other paths are matched, so all other access is denied.
+  }
+}
