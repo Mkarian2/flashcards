@@ -30,7 +30,7 @@ Reminders can be controlled at two levels:
 ## Tech stack
 
 - **UI & build**: Vite, Svelte 5, TypeScript, `vite-plugin-pwa` (Workbox service worker)
-- **Sync & auth**: Firebase Auth (Google sign-in) and Cloud Firestore with unlimited persistent offline cache and delta sync
+- **Sync & auth**: Firebase Auth (Google and Email/Password sign-in) and Cloud Firestore with unlimited persistent offline cache and delta sync
 - **Scheduling**: `ts-fsrs`
 - **Editor & rendering**: TipTap, KaTeX, Lowlight, DOMPurify
 - **Import**: PapaParse (CSV), JSZip + `sql.js` + `fzstd` (Anki `.apkg`)

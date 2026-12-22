@@ -11,7 +11,7 @@ The app will live at `https://<your-github-username>.github.io/<repo-name>/`.
 
 1. Go to <https://console.firebase.google.com> → **Create a project** (any name, e.g. `flashcards-athenais`).
    Google Analytics is not needed.
-2. **Authentication** → *Get started* → *Sign-in method* → enable **Google** → Save.
+2. **Authentication** → *Get started* → *Sign-in method* → enable **Google** and **Email/Password** → Save.
 3. **Authentication** → *Settings* → *Authorized domains* → **Add domain** → `<your-github-username>.github.io`.
 4. **Firestore Database** → *Create database* → choose a location close to you (e.g. `eur3` / `europe-west`)
    → start in **production mode**.

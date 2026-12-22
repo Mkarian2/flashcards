@@ -182,8 +182,8 @@
   <div class="row">
     {#if app.user?.photoURL}<img class="avatar" src={app.user.photoURL} alt="" referrerpolicy="no-referrer" />{/if}
     <div>
-      <div>{app.user?.displayName}</div>
-      <div class="muted small">{app.user?.email}</div>
+      {#if app.user?.displayName}<div>{app.user.displayName}</div>{/if}
+      <div class:muted={!!app.user?.displayName} class:small={!!app.user?.displayName}>{app.user?.email}</div>
     </div>
     <span class="spacer"></span>
     <button class="btn" onclick={() => app.signOut()}>{app.t('signOut')}</button>

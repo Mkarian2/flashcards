@@ -1,4 +1,13 @@
-import { onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, type User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -151,6 +160,47 @@ class AppState {
       } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
         this.fail(e);
       }
+    }
+  }
+
+  private authError(e: unknown): string {
+    const code = (e as { code?: string }).code;
+    if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+      return this.t('errInvalidCredential');
+    }
+    if (code === 'auth/email-already-in-use') return this.t('errEmailInUse');
+    if (code === 'auth/weak-password') return this.t('errWeakPassword');
+    if (code === 'auth/invalid-email') return this.t('errInvalidEmail');
+    if (code === 'auth/too-many-requests') return this.t('errTooManyRequests');
+    if (code === 'auth/operation-not-allowed') return this.t('errEmailAuthDisabled');
+    return this.t('error', { msg: e instanceof Error ? e.message : String(e) });
+  }
+
+  async signInWithEmail(email: string, password: string): Promise<string | null> {
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+      return null;
+    } catch (e) {
+      return this.authError(e);
+    }
+  }
+
+  async signUpWithEmail(email: string, password: string): Promise<string | null> {
+    try {
+      await createUserWithEmailAndPassword(auth, email.trim(), password);
+      return null;
+    } catch (e) {
+      return this.authError(e);
+    }
+  }
+
+  async resetPassword(email: string): Promise<string | null> {
+    try {
+      auth.languageCode = this.lang;
+      await sendPasswordResetEmail(auth, email.trim());
+      return null;
+    } catch (e) {
+      return this.authError(e);
     }
   }
 
